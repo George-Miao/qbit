@@ -8,7 +8,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, SerializeDisplay};
-use tap::Pipe;
 
 mod_use::mod_use![app, log, sync, torrent, transfer, search, rss];
 
@@ -154,6 +153,8 @@ impl Display for IntOrStr {
 
 /// A wrapper around `Vec<T>` that implements `FromStr` and `ToString` as
 /// `C`-separated strings where `C` is a char.
+/// An empty string represents an empty list. Separators in a non-empty
+/// string preserve empty fields for the element parser.
 #[derive(Debug, Clone, PartialEq, Eq, SerializeDisplay, DeserializeFromStr)]
 pub struct Sep<T, const C: char>(Vec<T>);
 
@@ -161,11 +162,13 @@ impl<T: FromStr, const C: char> FromStr for Sep<T, C> {
     type Err = T::Err;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.is_empty() {
+            return Ok(Self(Vec::new()));
+        }
         s.split(C)
             .map(T::from_str)
-            .collect::<Result<Vec<_>, Self::Err>>()?
-            .pipe(Sep::from)
-            .pipe(Ok)
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 }
 
@@ -246,4 +249,27 @@ fn test_sep() {
 
     let sep = Sep::<u8, '|'>::from(vec![]);
     assert_eq!(sep.to_string(), "");
+}
+
+#[test]
+fn empty_separated_lists_round_trip() {
+    let indexes = Sep::<u8, '|'>::from(vec![]);
+    assert_eq!(
+        indexes.to_string().parse::<Sep<u8, '|'>>().unwrap(),
+        indexes
+    );
+
+    let tags = Sep::<String, ','>::from(vec![]);
+    let json = serde_json::to_string(&tags).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Sep<String, ','>>(&json).unwrap(),
+        tags
+    );
+}
+
+#[test]
+fn nonempty_lists_preserve_empty_fields() {
+    let tags: Sep<String, ','> = ",a,,b,".parse().unwrap();
+    assert_eq!(tags.to_string(), ",a,,b,");
+    assert!("1||2".parse::<Sep<u8, '|'>>().is_err());
 }
