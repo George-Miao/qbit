@@ -7,7 +7,7 @@ use crate::{client::Url, model::Sep};
 
 /// State filter used when retrieving the torrent list.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
 pub enum TorrentFilter {
     /// Return all torrents.
     All,
@@ -25,10 +25,15 @@ pub enum TorrentFilter {
     Resumed,
     /// Return stalled torrents.
     Stalled,
+
     /// Return stalled uploading torrents.
+    #[serde(alias = "stalledUploading")]
     StalledUploading,
+
     /// Return stalled downloading torrents.
+    #[serde(alias = "stalledDownloading")]
     StalledDownloading,
+
     /// Return torrents in an error state.
     Errored,
 }
@@ -589,6 +594,42 @@ pub enum ContentLayout {
     Subfolder,
     /// Never create a subfolder, placing files directly in the save path.
     NoSubfolder,
+}
+
+#[cfg(test)]
+mod torrent_filter_tests {
+    use super::{GetTorrentListArg, TorrentFilter};
+
+    #[test]
+    fn stalled_filters_use_api_names() {
+        for (filter, expected) in [
+            (TorrentFilter::StalledUploading, "filter=stalled_uploading"),
+            (
+                TorrentFilter::StalledDownloading,
+                "filter=stalled_downloading",
+            ),
+        ] {
+            let arg = GetTorrentListArg {
+                filter: Some(filter),
+                ..Default::default()
+            };
+            assert_eq!(serde_urlencoded::to_string(&arg).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn legacy_stalled_filters_round_trip_as_snake_case() {
+        for (legacy, name) in [
+            ("stalledUploading", "stalled_uploading"),
+            ("stalledDownloading", "stalled_downloading"),
+        ] {
+            let filter: TorrentFilter = serde_json::from_value(legacy.into()).unwrap();
+            let value = serde_json::to_value(&filter).unwrap();
+            assert_eq!(value, name);
+            let decoded: TorrentFilter = serde_json::from_value(value).unwrap();
+            assert_eq!(decoded, filter);
+        }
+    }
 }
 
 #[cfg(test)]
