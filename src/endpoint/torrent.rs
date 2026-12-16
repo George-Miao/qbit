@@ -556,7 +556,7 @@ impl Qbit {
         }
 
         self.post_with(
-            "torrents/downloadLimit",
+            "torrents/setDownloadLimit",
             &Arg {
                 hashes: hashes.into().to_string(),
                 limit,
@@ -601,7 +601,7 @@ impl Qbit {
         }
 
         self.post_with(
-            "torrents/uploadLimit",
+            "torrents/setUploadLimit",
             &Arg {
                 hashes: hashes.into().to_string(),
                 limit,
@@ -774,7 +774,7 @@ impl Qbit {
         }
 
         self.post_with(
-            "torrents/createCategory",
+            "torrents/editCategory",
             &Arg {
                 category: category.as_str(),
                 save_path: save_path.as_ref(),
