@@ -13,14 +13,26 @@ use tap::Pipe;
 mod_use::mod_use![app, log, sync, torrent, transfer, search, rss];
 
 /// API key used for stateless bearer authentication.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiKey(pub String);
 
+impl std::fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ApiKey([REDACTED])")
+    }
+}
+
 /// Username and password used to authenticate with qBittorrent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credential {
     username: String,
     password: String,
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credential([REDACTED])")
+    }
 }
 
 impl Credential {
@@ -197,6 +209,28 @@ impl<V: Into<Vec<T>>, T, const C: char> From<V> for Sep<T, C> {
     fn from(inner: V) -> Self {
         Sep(inner.into())
     }
+}
+
+#[test]
+fn test_auth_debug_redaction() {
+    let key = ApiKey("test-key".into());
+    let credential = Credential::new("test-user", "test-password");
+
+    for debug in [format!("{key:?}"), format!("{key:#?}")] {
+        assert!(debug.contains("ApiKey"));
+        assert!(!debug.contains("test-key"));
+    }
+    for debug in [format!("{credential:?}"), format!("{credential:#?}")] {
+        assert!(debug.contains("Credential"));
+        assert!(!debug.contains("test-user"));
+        assert!(!debug.contains("test-password"));
+    }
+
+    assert_eq!(serde_json::to_value(&key).unwrap(), "test-key");
+    assert_eq!(
+        serde_urlencoded::to_string(&credential).unwrap(),
+        "username=test-user&password=test-password"
+    );
 }
 
 #[test]
