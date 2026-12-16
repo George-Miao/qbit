@@ -255,6 +255,22 @@ impl Qbit {
     }
 
     /// Add one or more torrents from URLs or torrent files.
+    ///
+    /// Partial success counts as success.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ApiError`] containing:
+    ///
+    /// - [`ApiError::TorrentAddFailed`] if no torrent was added (HTTP 409 or
+    ///   `Fails.` on older qBittorrent versions).
+    /// - [`ApiError::TorrentFileInvalid`] for an invalid file (HTTP 415).
+    /// - [`ApiError::NotLoggedIn`] when authentication fails.
+    ///
+    /// Other failures are returned as [`Error`].
+    ///
+    /// See qBittorrent's [Add new torrent](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)#add-new-torrent)
+    /// documentation.
     pub async fn add_torrent(&self, arg: impl Borrow<AddTorrentArg> + Send + Sync) -> Result<()> {
         use multipart::Form;
 
@@ -307,26 +323,20 @@ impl Qbit {
             args
         };
 
-        match &args.source {
-            TorrentSource::Urls { urls: _ } => self.post_with("torrents/add", args).await?.end(),
-            TorrentSource::TorrentFiles { torrents } => self
-                .request(
+        let response = match &args.source {
+            TorrentSource::Urls { .. } => self.post_with("torrents/add", args).await,
+            TorrentSource::TorrentFiles { torrents } => {
+                self.request(
                     Method::POST,
                     "torrents/add",
                     Some(|req: RequestBuilder| req.multipart(make_form(args, torrents)?).check()),
                 )
-                .await?
-                .map_status(|code| match code as _ {
-                    StatusCode::FORBIDDEN => Some(Error::ApiError(ApiError::NotLoggedIn)),
-                    StatusCode::UNSUPPORTED_MEDIA_TYPE => {
-                        Some(Error::ApiError(ApiError::TorrentFileInvalid))
-                    }
-                    // qBittorrent 5.2.0+: 409 = all torrents failed (e.g. duplicate)
-                    StatusCode::CONFLICT => Some(Error::ApiError(ApiError::TorrentAddFailed)),
-                    _ => None,
-                })?
-                .end(),
-        }
+                .await
+            }
+        }?
+        .map_status(|status| Some(add_torrent_error(status)))?;
+
+        check_add_torrent_body(&response.bytes().await?)
     }
 
     /// Add trackers to the supplied torrent.
@@ -1058,4 +1068,43 @@ impl Qbit {
         })?
         .end()
     }
+}
+
+fn add_torrent_error(status: StatusCode) -> Error {
+    match status {
+        StatusCode::CONFLICT => ApiError::TorrentAddFailed.into(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => ApiError::TorrentFileInvalid.into(),
+        _ => Error::UnknownHttpCode(status),
+    }
+}
+
+fn check_add_torrent_body(body: &[u8]) -> Result<()> {
+    if body == b"Fails." {
+        return Err(ApiError::TorrentAddFailed.into());
+    }
+    Ok(())
+}
+
+#[test]
+fn add_torrent_responses() {
+    assert!(matches!(
+        check_add_torrent_body(b"Fails."),
+        Err(Error::ApiError(ApiError::TorrentAddFailed))
+    ));
+    for body in ["Ok.", r#"{"added":["hash"]}"#, "", "Fails.\n"] {
+        check_add_torrent_body(body.as_bytes()).unwrap();
+    }
+
+    assert!(matches!(
+        add_torrent_error(StatusCode::CONFLICT),
+        Error::ApiError(ApiError::TorrentAddFailed)
+    ));
+    assert!(matches!(
+        add_torrent_error(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        Error::ApiError(ApiError::TorrentFileInvalid)
+    ));
+    assert!(matches!(
+        add_torrent_error(StatusCode::BAD_GATEWAY),
+        Error::UnknownHttpCode(StatusCode::BAD_GATEWAY)
+    ));
 }
