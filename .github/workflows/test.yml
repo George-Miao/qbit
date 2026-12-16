@@ -32,6 +32,18 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Build qBittorrent test image
+        run: |
+          docker build -t qbit-test - <<'DOCKERFILE'
+          FROM ubuntu:questing
+          RUN apt-get update \
+            && DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common \
+            && add-apt-repository -y ppa:qbittorrent-team/qbittorrent-unstable \
+            && apt-get update \
+            && DEBIAN_FRONTEND=noninteractive apt-get install -y qbittorrent-nox
+          CMD ["qbittorrent-nox", "--webui-port=8080"]
+          DOCKERFILE
+
       - name: Start qBittorrent (Docker)
         run: |
           set -euo pipefail
@@ -60,14 +72,7 @@ jobs:
           docker run -d --name qbit --network host \
             -v /tmp/qbit-config:/root/.config/qBittorrent \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
-            ubuntu:questing bash -c '
-              apt-get update
-              apt-get install -y software-properties-common
-              add-apt-repository -y ppa:qbittorrent-team/qbittorrent-unstable
-              apt-get update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y qbittorrent-nox
-              exec qbittorrent-nox --webui-port=8080
-            '
+            qbit-test
 
           echo "Waiting for the WebUI to come up..."
           for _ in $(seq 1 60); do
