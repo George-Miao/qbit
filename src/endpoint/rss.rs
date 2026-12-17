@@ -22,27 +22,33 @@ impl Qbit {
         .end()
     }
 
-    /// Add an RSS feed, optionally under the supplied folder.
+    /// Add an RSS feed at the supplied item path.
+    ///
+    /// Pass `None` to add the feed at the root with its URL as the initial
+    /// name. Use backslashes to separate folders from the feed name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ApiError`](crate::Error::ApiError) containing:
+    ///
+    /// - [`ApiError::BadCredentials`](crate::ApiError::BadCredentials) if
+    ///   qBittorrent rejects the login credentials (HTTP 401).
+    /// - [`ApiError::IpBanned`](crate::ApiError::IpBanned) if qBittorrent
+    ///   blocks the client's IP address during login (HTTP 403).
+    /// - [`ApiError::NotLoggedIn`](crate::ApiError::NotLoggedIn) if the feed
+    ///   request still returns HTTP 403 after retries.
+    ///
+    /// Other failures are returned as [`Error`](crate::Error).
+    ///
+    /// See qBittorrent's [Add feed](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)#add-feed)
+    /// documentation.
     pub async fn add_feed<T: AsRef<str> + Send + Sync>(
         &self,
         url: T,
         path: Option<T>,
     ) -> Result<()> {
-        #[derive(Serialize)]
-        struct Arg<'a> {
-            url: &'a str,
-            path: Option<&'a str>,
-        }
-
-        self.post_with(
-            "rss/addFeed",
-            &Arg {
-                url: url.as_ref(),
-                path: path.as_ref().map(AsRef::as_ref),
-            },
-        )
-        .await?
-        .end()
+        let form = add_feed_form(url.as_ref(), path.as_ref().map(AsRef::as_ref));
+        self.post_with("rss/addFeed", &form).await?.end()
     }
 
     /// Remove an RSS feed or folder.
@@ -291,4 +297,26 @@ impl Qbit {
         .await
         .map_err(Into::into)
     }
+}
+
+fn add_feed_form<'a>(url: &'a str, path: Option<&'a str>) -> impl Serialize {
+    #[derive(Serialize)]
+    struct Arg<'a> {
+        url: &'a str,
+        path: &'a str,
+    }
+
+    Arg {
+        url,
+        path: path.unwrap_or(""),
+    }
+}
+
+#[test]
+fn add_feed_at_root_sends_empty_path() {
+    let form = add_feed_form("https://example.org/feed", None);
+    assert_eq!(
+        serde_urlencoded::to_string(form).unwrap(),
+        "url=https%3A%2F%2Fexample.org%2Ffeed&path="
+    );
 }
