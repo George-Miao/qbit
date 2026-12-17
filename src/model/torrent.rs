@@ -5,24 +5,39 @@ use serde_with::{SerializeDisplay, skip_serializing_none};
 
 use crate::{client::Url, model::Sep};
 
-/// State filter used when retrieving the torrent list.
+/// State filter for [`Qbit::get_torrent_list`](crate::Qbit::get_torrent_list).
+///
+/// [qBittorrent 4.x] uses `paused` and `resumed`. [qBittorrent 5.x] replaces
+/// them with `stopped` and `running`. The client sends the selected name
+/// unchanged. qBittorrent treats an unrecognized name as [`Self::All`], so
+/// only the other filters and pagination apply.
+///
+/// [qBittorrent 4.x]: https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-4.1)#get-torrent-list
+/// [qBittorrent 5.x]: https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)#get-torrent-list
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TorrentFilter {
     /// Return all torrents.
     All,
+
     /// Return torrents that are downloading.
     Downloading,
+
     /// Return torrents that have completed downloading.
     Completed,
-    /// Return paused torrents.
+
+    /// Return paused torrents on qBittorrent 4.x ([`Self::Stopped`] on 5.x).
     Paused,
+
     /// Return torrents that are transferring data.
     Active,
+
     /// Return torrents that are not transferring data.
     Inactive,
-    /// Return resumed torrents.
+
+    /// Return resumed torrents on qBittorrent 4.x ([`Self::Running`] on 5.x).
     Resumed,
+
     /// Return stalled torrents.
     Stalled,
 
@@ -36,6 +51,22 @@ pub enum TorrentFilter {
 
     /// Return torrents in an error state.
     Errored,
+
+    /// Return torrents that are seeding on qBittorrent 4.x and 5.x.
+    Seeding,
+
+    /// Return torrents being checked on qBittorrent 4.4 and later.
+    Checking,
+
+    /// Return torrents being moved on qBittorrent 4.5 and later.
+    Moving,
+
+    /// Return stopped torrents on qBittorrent 5.x. Use [`Self::Paused`] on 4.x.
+    Stopped,
+
+    /// Return torrents that are not stopped on qBittorrent 5.x, even if they
+    /// are not transferring data. Use [`Self::Resumed`] on 4.x.
+    Running,
 }
 
 /// Summary information for a torrent in the torrent list.
@@ -416,10 +447,8 @@ impl Display for Hashes {
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
 pub struct GetTorrentListArg {
-    /// Filter torrent list by state. Allowed state filters: `all`,
-    /// `downloading`, `seeding`, `completed`, `paused`, `active`, `inactive`,
-    /// `resumed`, `stalled`, `stalled_uploading`, `stalled_downloading`,
-    /// `errored`
+    /// Filter torrents by state. See [`TorrentFilter`] for version-specific
+    /// names. `None` omits the filter.
     pub filter: Option<TorrentFilter>,
     /// Get torrents with the given category (empty string means "without category"; no "category" parameter means "any category" <- broken until [#11748](https://github.com/qbittorrent/qBittorrent/issues/11748) is resolved). Remember to URL-encode the category name. For example, `My category` becomes `My%20category`
     pub category: Option<String>,
@@ -601,20 +630,49 @@ mod torrent_filter_tests {
     use super::{GetTorrentListArg, TorrentFilter};
 
     #[test]
-    fn stalled_filters_use_api_names() {
-        for (filter, expected) in [
-            (TorrentFilter::StalledUploading, "filter=stalled_uploading"),
-            (
-                TorrentFilter::StalledDownloading,
-                "filter=stalled_downloading",
-            ),
+    fn filters_round_trip_and_use_api_names_in_queries() {
+        for (filter, name) in [
+            (TorrentFilter::All, "all"),
+            (TorrentFilter::Downloading, "downloading"),
+            (TorrentFilter::Completed, "completed"),
+            (TorrentFilter::Paused, "paused"),
+            (TorrentFilter::Active, "active"),
+            (TorrentFilter::Inactive, "inactive"),
+            (TorrentFilter::Resumed, "resumed"),
+            (TorrentFilter::Stalled, "stalled"),
+            (TorrentFilter::StalledUploading, "stalled_uploading"),
+            (TorrentFilter::StalledDownloading, "stalled_downloading"),
+            (TorrentFilter::Errored, "errored"),
+            (TorrentFilter::Seeding, "seeding"),
+            (TorrentFilter::Checking, "checking"),
+            (TorrentFilter::Moving, "moving"),
+            (TorrentFilter::Stopped, "stopped"),
+            (TorrentFilter::Running, "running"),
         ] {
+            let value = serde_json::to_value(&filter).unwrap();
+            assert_eq!(value, name);
+            let decoded: TorrentFilter = serde_json::from_value(value).unwrap();
+            assert_eq!(decoded, filter);
+
             let arg = GetTorrentListArg {
                 filter: Some(filter),
+                limit: Some(10),
                 ..Default::default()
             };
-            assert_eq!(serde_urlencoded::to_string(&arg).unwrap(), expected);
+            assert_eq!(
+                serde_urlencoded::to_string(&arg).unwrap(),
+                format!("filter={name}&limit=10")
+            );
         }
+    }
+
+    #[test]
+    fn pagination_without_a_filter_omits_the_parameter() {
+        let arg = GetTorrentListArg {
+            limit: Some(10),
+            ..Default::default()
+        };
+        assert_eq!(serde_urlencoded::to_string(&arg).unwrap(), "limit=10");
     }
 
     #[test]
