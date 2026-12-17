@@ -43,8 +43,9 @@ pub struct PeerSyncData {
     pub peers_removed: Option<Vec<SocketAddr>>,
     /// Response ID to pass to the next synchronization request.
     pub rid: i64,
-    /// Whether peer country flags should be displayed.
-    pub show_flags: bool,
+    /// Whether to display peer country flags. `None` means the setting
+    /// did not change since the previous response.
+    pub show_flags: Option<bool>,
 }
 /// Peer transfer information returned by torrent peer synchronization.
 #[derive(Debug, Clone, serde::Deserialize, PartialEq)]
@@ -79,4 +80,23 @@ pub struct Peer {
     pub up_speed: Option<u64>,
     /// Bytes uploaded to the peer.
     pub uploaded: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PeerSyncData;
+
+    #[test]
+    fn peer_updates_distinguish_unchanged_and_disabled_flags() {
+        let mut show_flags = false;
+        for (response, expected) in [
+            (r#"{"rid":1,"full_update":true,"show_flags":true}"#, true),
+            (r#"{"rid":2}"#, true),
+            (r#"{"rid":3,"show_flags":false}"#, false),
+        ] {
+            let update: PeerSyncData = serde_json::from_str(response).unwrap();
+            show_flags = update.show_flags.unwrap_or(show_flags);
+            assert_eq!(show_flags, expected);
+        }
+    }
 }
