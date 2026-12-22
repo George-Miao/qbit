@@ -107,7 +107,8 @@ impl Qbit {
 
     /// Get free disk space at the given path (in bytes).
     ///
-    /// Added in qBittorrent 5.2.0 (Web API v2.15.2).
+    /// Requires Web API v2.15.2. Returns [`Error::BadResponse`] if qBittorrent
+    /// cannot determine the free space for this path or its ancestors.
     pub async fn get_free_space_at_path(
         &self,
         path: impl AsRef<Path> + Send + Sync,
@@ -116,20 +117,21 @@ impl Qbit {
         struct Arg<'a> {
             path: &'a Path,
         }
-        self.get_with(
-            "app/getFreeSpaceAtPathAction",
-            &Arg {
-                path: path.as_ref(),
+        let arg = Arg {
+            path: path.as_ref(),
+        };
+        let space = self
+            .get_with("app/getFreeSpaceAtPath", &arg)
+            .await?
+            .map_status(|status| Some(Error::UnknownHttpCode(status)))?
+            .text()
+            .await?;
+        space.parse().map_err(|_| Error::BadResponse {
+            explain: if space == "-1" {
+                "qBittorrent could not determine free space"
+            } else {
+                "getFreeSpaceAtPath returned an invalid byte count"
             },
-        )
-        .await?
-        .text()
-        .await
-        .map_err(Into::into)
-        .and_then(|s| {
-            s.parse::<u64>().map_err(|_| Error::BadResponse {
-                explain: "getFreeSpaceAtPathAction returned non-numeric response",
-            })
         })
     }
 
